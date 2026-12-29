@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WASEL Agent v2.5</string>
+    <string name="tile_label">WASEL Orb</string>
+    <string name="accessibility_description">يسمح لـ WASEL Agent بقراءة عناصر الشاشة، التقاط لقطة شاشة لحظية عند الحاجة، وتنفيذ الأوامر السريعة نيابةً عنك.</string>
+</resources>
