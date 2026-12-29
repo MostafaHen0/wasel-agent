@@ -71,7 +71,7 @@ object LocalFastRouter {
         }
 
         // Volume & ringer controls
-        val pctMatch = Regex("(\d{1,3})\s*%?").find(text)
+        val pctMatch = Regex("(\\d{1,3})\\s*%?").find(text)
         if ((text.contains("الصوت") || text.contains("volume")) && pctMatch != null) {
             val pct = pctMatch.groupValues[1].toIntOrNull()
             if (pct != null) {
