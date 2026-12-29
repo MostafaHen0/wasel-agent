@@ -47,6 +47,10 @@ object WaselTools {
         put(tool("get_device_status", "Get battery level, charging state, volume %, and now playing media.", emptyMap()))
         put(tool("open_url", "Open a website URL in the browser.",
             mapOf("url" to "Website URL")))
+        put(tool("save_screen_memory", "Save the current screen text and note to WASEL Screen Memory.", mapOf("note" to "Short label for what is saved")))
+        put(tool("search_screen_memory", "Search saved screen memories by keyword.", mapOf("query" to "Search term")))
+        put(tool("run_macro", "Run a multi-step voice macro routine.", mapOf("preset" to "One of: study, gym, sleep, drive, work")))
+        put(tool("trigger_sos", "Trigger emergency SOS SMS with current GPS location and flashlight pulse.", emptyMap()))
         put(tool("call_developer", "Call the developer (Rodri / DM Team) directly through WASEL Call when user asks to talk to the developer.", emptyMap()))
         put(tool("call_contact_smart", "Call a friend via WASEL Call if they have the app online, otherwise fall back to regular SIM 2 phone call.", mapOf("name_or_number" to "Friend name or phone number")))
         put(tool("get_recent_notifications", "Read latest unread WhatsApp/Telegram/Messenger messages.", emptyMap()))
@@ -110,6 +114,10 @@ object WaselTools {
             "open_maps_search" -> DeviceController.openMapsSearch(ctx, args.optString("query"))
             "get_device_status" -> DeviceController.getDeviceStatus(ctx)
             "open_url" -> DeviceController.openUrl(ctx, args.optString("url"))
+            "save_screen_memory" -> ScreenMemoryStore.saveCurrentScreen(ctx, args.optString("note"))
+            "search_screen_memory" -> ScreenMemoryStore.search(ctx, args.optString("query"))
+            "run_macro" -> VoiceMacros.run(ctx, args.optString("preset"))
+            "trigger_sos" -> SosEmergencyManager.trigger(ctx)
             "call_developer" -> WaselCallRouter.callDeveloper(ctx)
             "call_contact_smart" -> WaselCallRouter.callContactSmart(ctx, args.optString("name_or_number"))
             "get_recent_notifications" -> notif?.getRecentSummary() ?: "ERROR: فعّل Notification Access الأول."

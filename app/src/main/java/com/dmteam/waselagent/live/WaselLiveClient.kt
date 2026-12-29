@@ -2,8 +2,11 @@ package com.dmteam.waselagent.live
 
 import android.content.Context
 import com.dmteam.waselagent.BuildConfig
+import com.dmteam.waselagent.core.AgentMode
 import com.dmteam.waselagent.core.AgentState
+import com.dmteam.waselagent.core.ConfigStore
 import com.dmteam.waselagent.core.OrbStatus
+import com.dmteam.waselagent.core.StyleProfile
 import com.dmteam.waselagent.core.WaselTools
 import com.dmteam.waselagent.service.WaselAccessibilityService
 import kotlinx.coroutines.CoroutineScope
@@ -37,13 +40,24 @@ class WaselLiveClient(
 
     fun connect(customApiKey: String? = null) {
         AgentState.setStatus(OrbStatus.THINKING)
+        AgentState.setTranscript("جاري الاتصال...")
         scope.launch(Dispatchers.IO) {
             try {
-                val (wsUrl, modelName) = if (!customApiKey.isNullOrBlank()) {
-                    "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=$customApiKey" to
-                        "models/gemini-2.0-flash-exp"
-                } else {
-                    fetchTokenFromWaselBackend()
+                val savedKey = customApiKey?.takeIf { it.isNotBlank() } ?: ConfigStore.getGeminiKey(ctx)
+                val savedBearer = ConfigStore.getBearerToken(ctx)
+                val selectedModel = ConfigStore.getModel(ctx)
+                val mode = AgentState.mode.value
+
+                val (wsUrl, modelName) = when {
+                    (mode == AgentMode.DIRECT_KEY || savedBearer.isBlank()) && savedKey.isNotBlank() -> {
+                        "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$savedKey" to selectedModel
+                    }
+                    mode == AgentMode.WASEL_BACKEND && savedBearer.isNotBlank() -> {
+                        fetchTokenFromWaselBackend(savedBearer, selectedModel)
+                    }
+                    else -> {
+                        throw IllegalStateException("حط Gemini API Key أو WASEL Bearer Token من الإعدادات الأول.")
+                    }
                 }
 
                 val req = Request.Builder().url(wsUrl).build()
@@ -51,8 +65,8 @@ class WaselLiveClient(
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         sendSetup(webSocket, modelName)
                         AgentState.setStatus(OrbStatus.LISTENING)
-                        AgentState.setTranscript("سامعك يا رودري (v2 + Vision)...")
-                        AgentState.addLog("LIVE", "اتصلنا بـ WASEL LIVE v2 بنجاح")
+                        AgentState.setTranscript("سامعك يا رودري...")
+                        AgentState.addLog("LIVE", "اتصلنا بـ $modelName (v1beta)")
                         audio.startRecording(scope) { b64 -> sendAudioChunk(b64) }
                         startVisionLoopIfEnabled()
                     }
@@ -70,13 +84,14 @@ class WaselLiveClient(
 
                     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                         stopStreams()
-                        AgentState.setStatus(OrbStatus.IDLE)
-                        AgentState.addLog("LIVE", "اتقفلت الجلسة ($reason)")
+                        AgentState.setStatus(if (code == 1000) OrbStatus.IDLE else OrbStatus.ERROR)
+                        AgentState.setTranscript(if (reason.isBlank()) "اتقفلت الجلسة" else reason)
+                        AgentState.addLog("LIVE", "اتقفلت الجلسة ($code: $reason)")
                     }
                 })
             } catch (e: Exception) {
                 AgentState.setStatus(OrbStatus.ERROR)
-                AgentState.setTranscript("خطأ اتصال: ${e.message}")
+                AgentState.setTranscript(e.message ?: "خطأ اتصال")
                 AgentState.addLog("ERR", e.message ?: "Connection error")
             }
         }
@@ -94,15 +109,16 @@ class WaselLiveClient(
                         sendImageFrame(jpegB64)
                     }
                 }
-                delay(1800) // Adaptive low-cost frame cadence (~0.55 fps)
+                delay(1800)
             }
         }
     }
 
-    private fun fetchTokenFromWaselBackend(): Pair<String, String> {
+    private fun fetchTokenFromWaselBackend(bearerToken: String, fallbackModel: String): Pair<String, String> {
         val url = "${BuildConfig.WASEL_BACKEND_URL}/api/live/token"
         val req = Request.Builder()
             .url(url)
+            .addHeader("Authorization", "Bearer $bearerToken")
             .post("{}".toRequestBody("application/json".toMediaType()))
             .build()
         http.newCall(req).execute().use { resp ->
@@ -113,24 +129,20 @@ class WaselLiveClient(
             val json = JSONObject(body)
             val wsUrl = json.optString("wsUrl").ifBlank {
                 val token = json.optString("token").ifBlank { json.optString("key") }
-                "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=$token"
+                "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$token"
             }
-            val model = json.optString("model", "models/gemini-2.0-flash-exp")
+            val rawModel = json.optString("model", fallbackModel)
+            val model = if (rawModel.startsWith("models/")) rawModel else "models/$rawModel"
             return wsUrl to model
         }
     }
 
     private fun sendSetup(webSocket: WebSocket, modelName: String) {
         val systemText = """
-            You are WASEL Agent v2.2 by DM Team — a fast, multilingual Android assistant for Rodri.
-            Language rule: ALWAYS detect and reply in the exact same language and dialect the user speaks (e.g., Egyptian Arabic if spoken to in Egyptian Arabic, English, French, Spanish, German, Turkish, Japanese, etc.).
-            You can see the screen and execute device actions immediately using your tools:
-            open_app, read_screen, tap_text, tap_coordinates, type_text, scroll, go_home, go_back,
-            media_control, play_music_search, adjust_volume, set_ringer_mode, set_brightness,
-            toggle_flashlight, set_timer, set_alarm, open_maps_search, get_device_status, open_url,
-            get_recent_notifications, reply_message, call_developer, call_contact_smart.
-            Attribution rule: If asked who developed you, answer 'DM Team المحترف' (owner: 'الباشمهندس مصطفى هاني ربنا يكرمه يارب'). If asked to talk to the developer, say you are connecting via WASEL Call and call call_developer immediately.
-            Keep replies short, natural, and direct. After calling a tool, confirm the result in one sentence.
+            You are WASEL Agent v4.0 by DM Team المحترف (owner: الباشمهندس مصطفى هاني ربنا يكرمه يارب).
+            Language rule: ALWAYS detect and reply in the exact same language and dialect the user speaks.
+            User reply style preference: ${StyleProfile.getStyle(ctx)}.
+            Keep replies crisp, fast, and natural. After calling any tool, confirm in one short sentence.
         """.trimIndent()
 
         val setup = JSONObject().put(
@@ -247,6 +259,6 @@ class WaselLiveClient(
         ws?.close(1000, "User stopped")
         ws = null
         AgentState.setStatus(OrbStatus.IDLE)
-        AgentState.setTranscript("واقف — اضغط على WASEL Orb عشان أشتغل")
+        AgentState.setTranscript("جاهز — المس الكرة عشان نبدأ")
     }
 }

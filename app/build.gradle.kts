@@ -12,8 +12,8 @@ android {
         applicationId = "com.dmteam.waselagent"
         minSdk = 30
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.5.0"
+        versionCode = 7
+        versionName = "4.0.0"
 
         buildConfigField(
             "String",
